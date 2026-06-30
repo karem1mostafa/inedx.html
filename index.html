@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام إدارة أصول تكنولوجيا المعلومات</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .nav-active { background-color: #2563eb; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+
+    <div id="app" class="min-h-screen flex">
+        <nav class="w-64 bg-slate-900 text-white p-6 shadow-xl hidden md:block">
+            <h1 class="text-xl font-bold mb-8 text-blue-400">إدارة أصول IT</h1>
+            <ul class="space-y-4">
+                <li onclick="switchTab('dashboard')" class="cursor-pointer py-3 px-4 rounded hover:bg-slate-800 transition" id="nav-dashboard">لوحة التحكم</li>
+                <li onclick="switchTab('branches')" class="cursor-pointer py-3 px-4 rounded hover:bg-slate-800 transition" id="nav-branches">إدارة الفروع</li>
+                <li onclick="switchTab('assets')" class="cursor-pointer py-3 px-4 rounded hover:bg-slate-800 transition" id="nav-assets">الأجهزة والأصول</li>
+                <li onclick="switchTab('routers')" class="cursor-pointer py-3 px-4 rounded hover:bg-slate-800 transition" id="nav-routers">إدارة الراوترات</li>
+                <li onclick="switchTab('branchTech')" class="cursor-pointer py-3 px-4 rounded hover:bg-slate-800 transition" id="nav-branchTech">تفاصيل الفروع التقنية</li>
+                <li onclick="switchTab('tickets')" class="cursor-pointer py-3 px-4 rounded hover:bg-slate-800 transition" id="nav-tickets">تذاكر الأعطال</li>
+                <li onclick="switchTab('contacts')" class="cursor-pointer py-3 px-4 rounded hover:bg-slate-800 transition" id="nav-contacts">دليل الاتصال الفني</li>
+            </ul>
+        </nav>
+
+        <main class="flex-1 p-4 md:p-8" id="main-content">
+        </main>
+    </div>
+
+    <div id="modal-overlay" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+        <div id="modal-container" class="bg-white p-8 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        </div>
+    </div>
+
+    <input type="file" id="file-import" class="hidden" onchange="importBackup(event)">
+
+    <script>
+        var assets = JSON.parse(localStorage.getItem('it_assets') || '[]');
+        var tickets = JSON.parse(localStorage.getItem('it_tickets') || '[]');
+        var routers = JSON.parse(localStorage.getItem('it_routers') || '[]');
+        var branchTech = JSON.parse(localStorage.getItem('it_branchTech') || '[]');
+        var branches = JSON.parse(localStorage.getItem('it_branches') || '[]');
+        var contacts = JSON.parse(localStorage.getItem('it_contacts') || '[]');
+        let activeTab = 'dashboard';
+        let searchQuery = '';
+
+        function switchTab(tab) {
+            activeTab = tab;
+            searchQuery = '';
+            document.querySelectorAll('nav li').forEach(el => el.classList.remove('nav-active'));
+            const el = document.getElementById('nav-' + tab);
+            if(el) el.classList.add('nav-active');
+            render();
+        }
+
+        function save() {
+            localStorage.setItem('it_assets', JSON.stringify(assets));
+            localStorage.setItem('it_tickets', JSON.stringify(tickets));
+            localStorage.setItem('it_routers', JSON.stringify(routers));
+            localStorage.setItem('it_branchTech', JSON.stringify(branchTech));
+            localStorage.setItem('it_branches', JSON.stringify(branches));
+            localStorage.setItem('it_contacts', JSON.stringify(contacts));
+            render();
+        }
+
+        function renderHeader(title, onAdd, onExport, showAdd = true, showFilter = false) {
+            let filterHtml = showFilter ? `
+                <select onchange="searchQuery = this.value; render()" class="border p-2 rounded-lg bg-white">
+                    <option value="">كل الفروع</option>
+                    ${branches.map(b => `<option value="${b.name}" ${searchQuery === b.name ? 'selected' : ''}>${b.name}</option>`).join('')}
+                </select>` : `<input type="text" placeholder="بحث..." value="${searchQuery}" oninput="searchQuery = this.value; render()" class="border p-2 rounded-lg">`;
+            
+            return `
+                <div class="flex flex-wrap justify-between items-center mb-6 gap-4">
+                    <h2 class="text-2xl font-bold">${title}</h2>
+                    <div class="flex gap-2">
+                        ${filterHtml}
+                        ${onExport ? `<button onclick="${onExport}" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">تصدير Excel</button>` : ''}
+                        ${showAdd ? `<button onclick="${onAdd}" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">إضافة جديد</button>` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        function render() {
+            const main = document.getElementById('main-content');
+            if (activeTab === 'dashboard') renderDashboard(main);
+            else if (activeTab === 'branches') renderBranches(main);
+            else if (activeTab === 'assets') renderAssets(main);
+            else if (activeTab === 'routers') renderRouters(main);
+            else if (activeTab === 'branchTech') renderBranchTech(main);
+            else if (activeTab === 'contacts') renderContacts(main);
+            else renderTickets(main);
+        }
+
+        function renderDashboard(container) {
+            container.innerHTML = `
+                <h2 class="text-2xl font-bold mb-6">نظرة عامة</h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                    <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                        <h3 class="text-gray-500 text-sm mb-2">إجمالي الأجهزة</h3>
+                        <p class="text-3xl font-bold">${assets.length}</p>
+                    </div>
+                    <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                        <h3 class="text-gray-500 text-sm mb-2">عدد الراوترات</h3>
+                        <p class="text-3xl font-bold text-blue-500">${routers.length}</p>
+                    </div>
+                    <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                        <h3 class="text-gray-500 text-sm mb-2">تذاكر مفتوحة</h3>
+                        <p class="text-3xl font-bold text-red-500">${tickets.filter(t => t.status !== 'تم الحل').length}</p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
+                    <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                        <h3 class="font-bold mb-4">توزيع الأجهزة على الفروع</h3>
+                        <canvas id="assetsChart"></canvas>
+                    </div>
+                    <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                        <h3 class="font-bold mb-4">إدارة البيانات</h3>
+                        <div class="flex flex-col gap-4">
+                            <button onclick="exportBackup()" class="bg-slate-900 text-white px-6 py-2 rounded-lg hover:bg-slate-800">تصدير نسخة احتياطية (JSON)</button>
+                            <button onclick="document.getElementById('file-import').click()" class="bg-gray-600 text-white px-6 py-2 rounded-lg hover:bg-gray-700">استيراد نسخة احتياطية</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            initChart();
+        }
+
+        function initChart() {
+            const ctx = document.getElementById('assetsChart').getContext('2d');
+            const dataMap = {};
+            assets.forEach(a => { dataMap[a.branch] = (dataMap[a.branch] || 0) + 1; });
+            new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: Object.keys(dataMap),
+                    datasets: [{ data: Object.values(dataMap), backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'] }]
+                }
+            });
+        }
+
+        function renderAssets(container) {
+            let data = assets.filter(a => searchQuery === "" || a.branch === searchQuery);
+            container.innerHTML = renderHeader('قائمة الأجهزة', "openModal('asset')", "exportAssets()", true, true);
+            container.innerHTML += `
+                <table class="w-full text-right bg-white rounded-lg border">
+                    <thead class="bg-gray-50 border-b"><tr><th class="p-4">الفرع</th><th class="p-4">الموظف</th><th class="p-4">ملاحظات</th><th class="p-4">الحالة</th><th class="p-4">إجراء</th></tr></thead>
+                    <tbody>${data.map(a => `<tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="showDetails('assets', ${a.id})"><td class="p-4">${a.branch}</td><td class="p-4">${a.employee}</td><td class="p-4">${a.notes || '-'}</td><td class="p-4"><select onclick="event.stopPropagation()" onchange="updateAssetStatus(${a.id}, this.value)" class="p-1 rounded border"><option ${a.status == 'نشط' ? 'selected' : ''}>نشط</option><option ${a.status == 'به عطل' ? 'selected' : ''}>به عطل</option><option ${a.status == 'هالك' ? 'selected' : ''}>هالك</option></select></td><td class="p-4"><button onclick="event.stopPropagation(); editItem('assets', ${a.id})" class="text-blue-600 ml-2">تعديل</button><button onclick="event.stopPropagation(); confirmDelete('assets', ${a.id})" class="text-red-600 font-bold">حذف</button></td></tr>`).join('')}</tbody>
+                </table>
+            `;
+        }
+
+        function renderRouters(container) {
+            let data = routers.filter(r => searchQuery === "" || r.branch === searchQuery);
+            container.innerHTML = renderHeader('إدارة الراوترات', "openModal('router')", "exportRouters()", true, true);
+            container.innerHTML += `
+                <table class="w-full text-right bg-white rounded-lg border">
+                    <thead class="bg-gray-50 border-b"><tr><th class="p-4">الفرع</th><th class="p-4">الوايفاي</th><th class="p-4">باسورد الوايفاي</th><th class="p-4">إجراء</th></tr></thead>
+                    <tbody>${data.map(r => `<tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="showDetails('routers', ${r.id})"><td class="p-4">${r.branch}</td><td class="p-4">${r.wifiName || '-'}</td><td class="p-4">${r.wifiPass || '-'}</td><td class="p-4"><button onclick="event.stopPropagation(); confirmDelete('routers', ${r.id})" class="text-red-600 font-bold">حذف</button></td></tr>`).join('')}</tbody>
+                </table>
+            `;
+        }
+
+        function renderBranchTech(container) {
+            let data = branchTech.filter(b => searchQuery === "" || b.branch === searchQuery);
+            container.innerHTML = renderHeader('تفاصيل الفروع التقنية', "openModal('branchTech')", "exportBranchTech()", true, true);
+            container.innerHTML += `
+                <table class="w-full text-right bg-white rounded-lg border">
+                    <thead class="bg-gray-50 border-b"><tr><th class="p-4">الفرع</th><th class="p-4">سيريال الكاميرا</th><th class="p-4">موديل الطابعة</th><th class="p-4">إجراء</th></tr></thead>
+                    <tbody>${data.map(b => `<tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="showDetails('branchTech', ${b.id})"><td class="p-4">${b.branch}</td><td class="p-4">${b.cameraSn}</td><td class="p-4">${b.printerModel}</td><td class="p-4"><button onclick="event.stopPropagation(); confirmDelete('branchTech', ${b.id})" class="text-red-600 font-bold">حذف</button></td></tr>`).join('')}</tbody>
+                </table>
+            `;
+        }
+
+        function renderBranches(container) {
+            let data = branches.filter(b => b.name.includes(searchQuery));
+            container.innerHTML = renderHeader('إدارة الفروع', "openModal('branch')", "exportBranches()", true, false);
+            container.innerHTML += `
+                <table class="w-full text-right bg-white rounded-lg border">
+                    <thead class="bg-gray-50 border-b"><tr><th class="p-4">اسم الفرع</th><th class="p-4">إجراء</th></tr></thead>
+                    <tbody>${data.map(b => `<tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="showDetails('branches', ${b.id})"><td class="p-4">${b.name}</td><td class="p-4"><button onclick="event.stopPropagation(); confirmDelete('branches', ${b.id})" class="text-red-600 font-bold">حذف</button></td></tr>`).join('')}</tbody>
+                </table>
+            `;
+        }
+
+        function renderTickets(container) {
+            let data = tickets.filter(t => t.issue.includes(searchQuery));
+            container.innerHTML = renderHeader('تذاكر الأعطال', "openModal('ticket')", "exportTickets()", true, false);
+            container.innerHTML += `
+                <table class="w-full text-right bg-white rounded-lg border">
+                    <thead class="bg-gray-50 border-b"><tr><th class="p-4">العطل</th><th class="p-4">الحالة</th><th class="p-4">إجراء</th></tr></thead>
+                    <tbody>${data.map(t => `<tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="showDetails('tickets', ${t.id})"><td class="p-4">${t.issue}</td><td class="p-4">${t.status}</td><td class="p-4"><button onclick="event.stopPropagation(); confirmDelete('tickets', ${t.id})" class="text-red-600 font-bold">حذف</button></td></tr>`).join('')}</tbody>
+                </table>
+            `;
+        }
+
+        function renderContacts(container) {
+            let data = contacts.filter(c => c.name.includes(searchQuery) || c.role.includes(searchQuery));
+            container.innerHTML = renderHeader('دليل الاتصال الفني', "openModal('contact')", "exportContacts()", true, false);
+            container.innerHTML += `
+                <table class="w-full text-right bg-white rounded-lg border">
+                    <thead class="bg-gray-50 border-b"><tr><th class="p-4">الاسم</th><th class="p-4">التخصص</th><th class="p-4">الهاتف</th><th class="p-4">إجراء</th></tr></thead>
+                    <tbody>${data.map(c => `<tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="showDetails('contacts', ${c.id})"><td class="p-4">${c.name}</td><td class="p-4">${c.role}</td><td class="p-4">${c.phone}</td><td class="p-4"><button onclick="event.stopPropagation(); confirmDelete('contacts', ${c.id})" class="text-red-600 font-bold">حذف</button></td></tr>`).join('')}</tbody>
+                </table>
+            `;
+        }
+
+        function showDetails(type, id) {
+            const item = window[type].find(x => x.id == id);
+            if(!item) return;
+            const overlay = document.getElementById('modal-overlay');
+            const container = document.getElementById('modal-container');
+            let html = `<h2 class="text-xl font-bold mb-4">التفاصيل</h2>`;
+            Object.entries(item).forEach(([k, v]) => { html += `<div class="border-b py-2"><span class="font-bold">${k}:</span> ${v}</div>`; });
+            html += `<button onclick="closeModal()" class="w-full mt-4 bg-gray-200 py-2 rounded">إغلاق</button>`;
+            container.innerHTML = html;
+            overlay.classList.remove('hidden'); overlay.classList.add('flex');
+        }
+
+        function confirmDelete(type, id) {
+            if(confirm('هل أنت متأكد من حذف هذا العنصر؟')) {
+                window[type] = window[type].filter(item => item.id != id);
+                save();
+            }
+        }
+
+        function exportToExcel(data, headers, fileName) {
+            let csv = "\uFEFF" + headers.join(",") + "\n";
+            data.forEach(item => {
+                let row = Object.values(item).map(v => `"${v || ''}"`).join(",");
+                csv += row + "\n";
+            });
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = `${fileName}.csv`;
+            link.click();
+        }
+
+        function exportAssets() { exportToExcel(assets, ['ID', 'الفرع', 'الموظف', 'الموديل', 'AnyDesk', 'الرام', 'المعالج', 'الهارد', 'الشاشة', 'ملاحظات', 'التكلفة', 'الحالة'], 'Assets'); }
+        function exportRouters() { exportToExcel(routers, ['ID', 'الفرع', 'IP', 'User', 'Pass', 'DefaultPass', 'WIFI Name', 'WIFI Pass'], 'Routers'); }
+        function exportBranchTech() { exportToExcel(branchTech, ['ID', 'الفرع', 'سيريال الكاميرا', 'IP الكاميرا', 'باسورد الكاميرا', 'موديل البصمة', 'IP البصمة', 'موديل الطابعة'], 'BranchTech'); }
+        function exportBranches() { exportToExcel(branches, ['ID', 'الاسم'], 'Branches'); }
+        function exportTickets() { exportToExcel(tickets, ['ID', 'AssetID', 'العطل', 'الحالة', 'ملاحظات'], 'Tickets'); }
+        function exportContacts() { exportToExcel(contacts, ['ID', 'الاسم', 'التخصص', 'الهاتف'], 'Contacts'); }
+
+        function exportBackup() { const data = { assets, tickets, routers, branchTech, branches, contacts }; const blob = new Blob([JSON.stringify(data)], { type: 'application/json' }); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `backup_${new Date().toISOString().slice(0,10)}.json`; link.click(); }
+        function importBackup(event) { const file = event.target.files[0]; const reader = new FileReader(); reader.onload = (e) => { const data = JSON.parse(e.target.result); assets = data.assets || []; tickets = data.tickets || []; routers = data.routers || []; branchTech = data.branchTech || []; branches = data.branches || []; contacts = data.contacts || []; save(); alert('تم استعادة البيانات بنجاح!'); }; reader.readAsText(file); }
+        
+        function openModal(type) { 
+            const overlay = document.getElementById('modal-overlay'); 
+            const container = document.getElementById('modal-container'); 
+            overlay.classList.remove('hidden'); overlay.classList.add('flex'); 
+            let html = `<h2 class="text-xl font-bold mb-4">إضافة ${type}</h2>`; 
+            if(type==='contact') html += `<form onsubmit="handleAdd(event, 'contacts')" class="space-y-3"><input required name="name" placeholder="الاسم" class="w-full border p-2 rounded"><input required name="role" placeholder="التخصص" class="w-full border p-2 rounded"><input required name="phone" placeholder="الهاتف" class="w-full border p-2 rounded"><div class="flex gap-2"><button type="button" onclick="closeModal()" class="w-full bg-gray-200 py-2 rounded">إلغاء</button><button type="submit" class="w-full bg-blue-600 text-white py-2 rounded">حفظ</button></div></form>`; 
+            else if(type==='branch') html += `<form onsubmit="handleAdd(event, 'branches')" class="space-y-3"><input required name="name" placeholder="اسم الفرع" class="w-full border p-2 rounded"><div class="flex gap-2"><button type="button" onclick="closeModal()" class="w-full bg-gray-200 py-2 rounded">إلغاء</button><button type="submit" class="w-full bg-blue-600 text-white py-2 rounded">حفظ</button></div></form>`; 
+            else if(type==='asset') html += `<form onsubmit="handleAdd(event, 'assets')" class="space-y-3">${getBranchSelect()}<input required name="employee" placeholder="الموظف" class="w-full border p-2 rounded"><input required name="model" placeholder="الموديل" class="w-full border p-2 rounded"><input name="anydesk" placeholder="AnyDesk" class="w-full border p-2 rounded"><input required name="ram" placeholder="الرام" class="w-full border p-2 rounded"><input required name="processor" placeholder="المعالج" class="w-full border p-2 rounded"><input required name="ssd" placeholder="الهارد" class="w-full border p-2 rounded"><input name="screen" placeholder="الشاشة" class="w-full border p-2 rounded"><input name="notes" placeholder="ملاحظات" class="w-full border p-2 rounded"><input required name="cost" type="number" placeholder="التكلفة" class="w-full border p-2 rounded"><div class="flex gap-2"><button type="button" onclick="closeModal()" class="w-full bg-gray-200 py-2 rounded">إلغاء</button><button type="submit" class="w-full bg-blue-600 text-white py-2 rounded">حفظ</button></div></form>`; 
+            else if(type==='router') html += `<form onsubmit="handleAdd(event, 'routers')" class="space-y-3">${getBranchSelect()}<input required name="ip" placeholder="IP Address" class="w-full border p-2 rounded"><input required name="user" placeholder="User" class="w-full border p-2 rounded"><input required name="pass" placeholder="Password" class="w-full border p-2 rounded"><input name="defaultPass" placeholder="Default Password" class="w-full border p-2 rounded"><input required name="wifiName" placeholder="WIFI Name" class="w-full border p-2 rounded"><input name="wifiPass" placeholder="WIFI Password" class="w-full border p-2 rounded"><div class="flex gap-2"><button type="button" onclick="closeModal()" class="w-full bg-gray-200 py-2 rounded">إلغاء</button><button type="submit" class="w-full bg-blue-600 text-white py-2 rounded">حفظ</button></div></form>`; 
+            else if(type==='branchTech') html += `<form onsubmit="handleAdd(event, 'branchTech')" class="space-y-3">${getBranchSelect()}<input required name="cameraSn" placeholder="سيريال الكاميرا" class="w-full border p-2 rounded"><input required name="cameraIp" placeholder="IP الكاميرا" class="w-full border p-2 rounded"><input required name="cameraPass" placeholder="باسورد الكاميرا" class="w-full border p-2 rounded"><input required name="fingerprintModel" placeholder="موديل البصمة" class="w-full border p-2 rounded"><input required name="fingerprintIp" placeholder="IP البصمة" class="w-full border p-2 rounded"><input required name="printerModel" placeholder="موديل الطابعة" class="w-full border p-2 rounded"><div class="flex gap-2"><button type="button" onclick="closeModal()" class="w-full bg-gray-200 py-2 rounded">إلغاء</button><button type="submit" class="w-full bg-blue-600 text-white py-2 rounded">حفظ</button></div></form>`; 
+            else if(type==='ticket') html += `<form onsubmit="handleAdd(event, 'tickets')" class="space-y-3"><select name="assetId" required class="w-full border p-2 rounded"><option value="">اختر الجهاز</option>${assets.map(a => `<option value="${a.id}">${a.branch} - ${a.employee}</option>`).join('')}</select><input required name="issue" placeholder="وصف العطل" class="w-full border p-2 rounded"><input name="notes" placeholder="ملاحظات" class="w-full border p-2 rounded"><div class="flex gap-2"><button type="button" onclick="closeModal()" class="w-full bg-gray-200 py-2 rounded">إلغاء</button><button type="submit" class="w-full bg-blue-600 text-white py-2 rounded">حفظ</button></div></form>`; 
+            container.innerHTML = html; 
+        }
+
+        function getBranchSelect() { return `<select name="branch" required class="w-full border p-2 rounded"><option value="">اختر الفرع</option>${branches.map(b => `<option value="${b.name}">${b.name}</option>`).join('')}</select>`; }
+        function handleAdd(e, type) { e.preventDefault(); const fd = new FormData(e.target); const list = window[type]; const nextId = list.length > 0 ? Math.max(...list.map(i => parseInt(i.id))) + 1 : 1; const obj = { id: nextId, ...Object.fromEntries(fd) }; if(type === 'assets') obj.status = 'نشط'; if(type === 'tickets') obj.status = 'مفتوح'; window[type].push(obj); closeModal(); save(); }
+        function closeModal() { document.getElementById('modal-overlay').classList.add('hidden'); }
+        function updateAssetStatus(id, newStatus) { assets = assets.map(a => a.id == id ? {...a, status: newStatus} : a); save(); }
+        
+        function editItem(collectionName, id) {
+            let item = window[collectionName].find(x => x.id == id);
+            const overlay = document.getElementById('modal-overlay');
+            overlay.classList.remove('hidden');
+            overlay.classList.add('flex');
+            let html = `<h2 class="text-xl font-bold mb-4">تعديل البيانات</h2>`;
+            html += `<form onsubmit="handleUpdate(event, '${collectionName}', ${id})" class="space-y-3">
+                <input name="branch" value="${item.branch || ''}" placeholder="الفرع" class="w-full border p-2 rounded" required>
+                <input name="employee" value="${item.employee || ''}" placeholder="الموظف" class="w-full border p-2 rounded" required>
+                <input name="model" value="${item.model || ''}" placeholder="الموديل" class="w-full border p-2 rounded" required>
+                <input name="anydesk" value="${item.anydesk || ''}" placeholder="AnyDesk" class="w-full border p-2 rounded">
+                <input name="ram" value="${item.ram || ''}" placeholder="الرام" class="w-full border p-2 rounded" required>
+                <input name="processor" value="${item.processor || ''}" placeholder="المعالج" class="w-full border p-2 rounded" required>
+                <input name="ssd" value="${item.ssd || ''}" placeholder="الهارد" class="w-full border p-2 rounded" required>
+                <input name="screen" value="${item.screen || ''}" placeholder="الشاشة" class="w-full border p-2 rounded">
+                <input name="notes" value="${item.notes || ''}" placeholder="ملاحظات" class="w-full border p-2 rounded">
+                <input name="cost" type="number" value="${item.cost || ''}" placeholder="التكلفة" class="w-full border p-2 rounded" required>
+                <div class="flex gap-2 mt-4"><button type="button" onclick="closeModal()" class="w-full bg-gray-200 py-2 rounded">إلغاء</button><button type="submit" class="w-full bg-blue-600 text-white py-2 rounded">حفظ التغييرات</button></div>
+            </form>`;
+            document.getElementById('modal-container').innerHTML = html;
+        }
+
+        function handleUpdate(e, collectionName, id) {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const updatedData = Object.fromEntries(fd);
+            let collection = window[collectionName];
+            let index = collection.findIndex(x => x.id == id);
+            if (index !== -1) { collection[index] = { ...collection[index], ...updatedData }; save(); closeModal(); }
+        }
+        
+        switchTab('dashboard');
+    </script>
+</body>
+</html>
